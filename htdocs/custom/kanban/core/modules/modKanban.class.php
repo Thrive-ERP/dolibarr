@@ -63,9 +63,13 @@ class modKanban extends DolibarrModules
 				'user' => 2,
 			),
 		);
-		$this->const = array();
+		$this->const = array(
+			0 => array('KANBAN_MANUAL_ASSIGNMENT_OVERRIDE', 'chaine', '1', 'Keep manual Kanban assignments when automatic rules are re-evaluated', 1, 'current', 0),
+		);
 		$this->boxes = array();
-		$this->cronjobs = array();
+		$this->cronjobs = array(
+			0 => array('label' => 'KanbanRecheckJob', 'jobtype' => 'method', 'class' => '/kanban/class/kanbancron.class.php', 'objectname' => 'KanbanCron', 'method' => 'recheckAssignments', 'parameters' => '', 'comment' => 'Re-evaluate automatic Kanban assignments', 'frequency' => 15, 'unitfrequency' => 60, 'status' => 1, 'test' => 'isModEnabled("kanban")'),
+		);
 		$this->tabs = array();
 		$this->dictionaries = array();
 		$this->hidden = getDolGlobalInt('MODULE_KANBAN_DISABLED');

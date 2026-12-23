@@ -104,6 +104,54 @@ class KanbanService
 	}
 
 	/**
+	 * Persist a complete, validated reorder of the current entity's buckets.
+	 *
+	 * @param array<int,int|string> $bucketIds Bucket ids in the requested order.
+	 * @return int
+	 */
+	public function reorderBuckets($bucketIds)
+	{
+		if (!is_array($bucketIds)) {
+			return -1;
+		}
+		$bucketIds = array_map('intval', $bucketIds);
+		if (count($bucketIds) !== count(array_unique($bucketIds)) || in_array(0, $bucketIds, true)) {
+			return -1;
+		}
+
+		$sql = "SELECT rowid FROM ".MAIN_DB_PREFIX."kanban_bucket WHERE entity = ".$this->entity;
+		$sql .= " AND element_type = 'commande' ORDER BY sort_order ASC, rowid ASC";
+		$result = $this->db->query($sql);
+		if (!$result) {
+			return -1;
+		}
+		$currentIds = array();
+		while ($row = $this->db->fetch_object($result)) {
+			$currentIds[] = (int) $row->rowid;
+		}
+		$this->db->free($result);
+		$expected = $currentIds;
+		$submitted = $bucketIds;
+		sort($expected);
+		sort($submitted);
+		if ($expected !== $submitted) {
+			return -1;
+		}
+
+		$this->db->begin();
+		foreach ($bucketIds as $position => $bucketId) {
+			$sql = "UPDATE ".MAIN_DB_PREFIX."kanban_bucket SET sort_order = ".((int) $position * 10);
+			$sql .= " WHERE rowid = ".((int) $bucketId)." AND entity = ".((int) $this->entity)." AND element_type = 'commande'";
+			if (!$this->db->query($sql)) {
+				$this->db->rollback();
+				return -1;
+			}
+		}
+		$this->db->commit();
+		return 1;
+	}
+
+	/**
 	 * Store one automatic sales-order status rule.
 	 *
 	 * @param int $bucketId Bucket id.
@@ -113,7 +161,29 @@ class KanbanService
 	 */
 	public function saveStatusRule($bucketId, $status, $priority)
 	{
-		if (!in_array((int) $status, array(0, 1, 2, 3, 4, 5, 6), true) || $priority < 0) {
+		return $this->saveRule($bucketId, 'fk_statut', '=', (string) $status, $priority);
+	}
+
+	/**
+	 * Store one allowlisted automatic rule for a Sales Order.
+	 *
+	 * @param int $bucketId Bucket id.
+	 * @param string $fieldName Supported rule source.
+	 * @param string $operator Comparison operator.
+	 * @param string $value Expected value.
+	 * @param int $priority Lower values are evaluated first.
+	 * @return int
+	 */
+	public function saveRule($bucketId, $fieldName, $operator, $value, $priority)
+	{
+		$allowedValues = array(
+			'fk_statut' => array('0', '1', '2', '3', '4', '5', '6'),
+			'invoice_status' => array('0', '1', '2', '3'),
+			'invoice_paid' => array('0', '1'),
+			'shipment_status' => array('0', '1', '2'),
+		);
+		if (!isset($allowedValues[$fieldName]) || !in_array((string) $value, $allowedValues[$fieldName], true)
+			|| !in_array($operator, array('=', '!='), true) || $priority < 0) {
 			return -1;
 		}
 		$sql = "SELECT rowid FROM ".MAIN_DB_PREFIX."kanban_bucket";
@@ -125,8 +195,8 @@ class KanbanService
 		$this->db->free($result);
 		$sql = "INSERT INTO ".MAIN_DB_PREFIX."kanban_rule";
 		$sql .= " (entity, fk_bucket, priority, field_name, rule_operator, rule_value, active, datec)";
-		$sql .= " VALUES (".$this->entity.", ".((int) $bucketId).", ".((int) $priority).", 'fk_statut', '=',";
-		$sql .= " '".((int) $status)."', 1, '".$this->db->idate(dol_now())."')";
+		$sql .= " VALUES (".$this->entity.", ".((int) $bucketId).", ".((int) $priority).", '".$this->db->escape($fieldName)."', '".$this->db->escape($operator)."',";
+		$sql .= " '".$this->db->escape((string) $value)."', 1, '".$this->db->idate(dol_now())."')";
 		return $this->db->query($sql) ? 1 : -2;
 	}
 
@@ -137,7 +207,7 @@ class KanbanService
 	 */
 	public function fetchAllBucketRules()
 	{
-		$sql = "SELECT rowid, fk_bucket, priority, rule_value FROM ".MAIN_DB_PREFIX."kanban_rule";
+		$sql = "SELECT rowid, fk_bucket, priority, field_name, rule_operator, rule_value FROM ".MAIN_DB_PREFIX."kanban_rule";
 		$sql .= " WHERE entity = ".$this->entity." AND active = 1 ORDER BY priority ASC, rowid ASC";
 		$result = $this->db->query($sql);
 		if (!$result) {
@@ -234,7 +304,7 @@ class KanbanService
 	 * @param string $searchRef Optional reference substring.
 	 * @return array<int,object>
 	 */
-	public function fetchOrders($limit, $offset, $searchRef = '', $socId = 0)
+	public function fetchOrders($limit, $offset, $searchRef = '', $socId = 0, $filters = array())
 	{
 		$sql = "SELECT c.rowid, c.ref, c.fk_soc, c.fk_statut, c.total_ht, c.date_commande,";
 		$sql .= " s.nom AS thirdparty_name, rb.fk_bucket AS manual_bucket_id, rb.source AS bucket_source";
@@ -246,8 +316,54 @@ class KanbanService
 		if ($searchRef !== '') {
 			$sql .= " AND c.ref LIKE '%".$this->db->escape($this->db->escapeforlike($searchRef))."%'";
 		}
+		if (!empty($filters['search_ref_customer'])) {
+			$sql .= " AND c.ref_client LIKE '%".$this->db->escape($this->db->escapeforlike($filters['search_ref_customer']))."%'";
+		}
 		if ($socId > 0) {
 			$sql .= " AND c.fk_soc = ".((int) $socId);
+		}
+		if (!empty($filters['socid'])) {
+			$sql .= " AND c.fk_soc = ".((int) $filters['socid']);
+		}
+		if (!empty($filters['search_id'])) {
+			$sql .= " AND c.rowid = ".((int) $filters['search_id']);
+		}
+		if (!empty($filters['search_all'])) {
+			$searchAll = $this->db->escape($this->db->escapeforlike($filters['search_all']));
+			$sql .= " AND (c.ref LIKE '%".$searchAll."%' OR c.ref_client LIKE '%".$searchAll."%' OR s.nom LIKE '%".$searchAll."%')";
+		}
+		if (!empty($filters['search_company'])) {
+			$sql .= " AND s.nom LIKE '%".$this->db->escape($this->db->escapeforlike($filters['search_company']))."%'";
+		}
+		if (!empty($filters['search_project_ref'])) {
+			$sql .= " AND EXISTS (SELECT 1 FROM ".MAIN_DB_PREFIX."projet p WHERE p.rowid = c.fk_projet AND p.entity IN (0, ".$this->entity.") AND p.ref LIKE '%".$this->db->escape($this->db->escapeforlike($filters['search_project_ref']))."%')";
+		}
+		if (isset($filters['search_status']) && $filters['search_status'] !== '') {
+			$status = (int) $filters['search_status'];
+			if ($status === -2) {
+				$sql .= " AND c.fk_statut IN (1, 2)";
+			} elseif ($status === -3) {
+				$sql .= " AND c.fk_statut IN (1, 2, 3)";
+			} elseif ($status >= -1 && $status <= 6) {
+				$sql .= " AND c.fk_statut = ".$status;
+			}
+		}
+		if (!empty($filters['search_sale'])) {
+			$saleId = (int) $filters['search_sale'];
+			if ($saleId === -2) {
+				$sql .= " AND NOT EXISTS (SELECT 1 FROM ".MAIN_DB_PREFIX."societe_commerciaux sc WHERE sc.fk_soc = c.fk_soc)";
+			} elseif ($saleId > 0) {
+				$sql .= " AND EXISTS (SELECT 1 FROM ".MAIN_DB_PREFIX."societe_commerciaux sc WHERE sc.fk_soc = c.fk_soc AND sc.fk_user = ".$saleId.")";
+			}
+		}
+		if (isset($filters['search_billed']) && in_array((string) $filters['search_billed'], array('0', '1'), true)) {
+			$sql .= " AND c.facture = ".((int) $filters['search_billed']);
+		}
+		if (!empty($filters['date_start'])) {
+			$sql .= " AND c.date_commande >= '".$this->db->idate((int) $filters['date_start'])."'";
+		}
+		if (!empty($filters['date_end'])) {
+			$sql .= " AND c.date_commande <= '".$this->db->idate((int) $filters['date_end'])."'";
 		}
 		$sql .= " ORDER BY c.date_commande DESC, c.rowid DESC";
 		$sql .= $this->db->plimit(max(1, min(500, $limit)), max(0, $offset));
@@ -295,9 +411,10 @@ class KanbanService
 	 *
 	 * @param int $status Current order status.
 	 * @param array<int,object> $rules Rules ordered by priority.
+	 * @param array<string,array<int,string>> $linkedValues Values from linked invoices and shipments.
 	 * @return int
 	 */
-	public function resolveStatusRule($status, $rules)
+	public function resolveStatusRule($status, $rules, $linkedValues = array())
 	{
 		usort($rules, function ($left, $right) {
 			$leftPriority = isset($left->priority) ? (int) $left->priority : 0;
@@ -311,15 +428,99 @@ class KanbanService
 			return ($leftId <=> $rightId);
 		});
 		foreach ($rules as $rule) {
-			if ($rule->field_name !== 'fk_statut' || !in_array($rule->rule_operator, array('=', '!='), true)) {
+			$fieldName = isset($rule->field_name) ? $rule->field_name : 'fk_statut';
+			if (!in_array($fieldName, array('fk_statut', 'invoice_status', 'invoice_paid', 'shipment_status'), true)
+				|| !in_array($rule->rule_operator, array('=', '!='), true)) {
 				continue;
 			}
-			$matches = ((int) $status === (int) $rule->rule_value);
+			$values = ($fieldName === 'fk_statut' ? array((string) $status) : (isset($linkedValues[$fieldName]) ? $linkedValues[$fieldName] : array()));
+			if ($fieldName !== 'fk_statut' && !$values) {
+				continue;
+			}
+			$matches = in_array((string) $rule->rule_value, $values, true);
 			if (($rule->rule_operator === '=' && $matches) || ($rule->rule_operator === '!=' && !$matches)) {
 				return (int) $rule->fk_bucket;
 			}
 		}
 		return 0;
+	}
+
+	/**
+	 * Read allowlisted invoice and shipment conditions linked to an order.
+	 *
+	 * @param int $orderId Sales Order id.
+	 * @return array<string,array<int,string>>
+	 */
+	private function fetchLinkedConditionValues($orderId)
+	{
+		$values = array('invoice_status' => array(), 'invoice_paid' => array(), 'shipment_status' => array());
+		$sql = "SELECT f.fk_statut, f.paye FROM ".MAIN_DB_PREFIX."facture f";
+		$sql .= " INNER JOIN ".MAIN_DB_PREFIX."element_element ee";
+		$sql .= " ON ((ee.fk_source = ".((int) $orderId)." AND ee.sourcetype = 'commande' AND ee.fk_target = f.rowid AND ee.targettype = 'facture')";
+		$sql .= " OR (ee.fk_target = ".((int) $orderId)." AND ee.targettype = 'commande' AND ee.fk_source = f.rowid AND ee.sourcetype = 'facture'))";
+		$sql .= " WHERE f.entity IN (0, ".$this->entity.")";
+		$result = $this->db->query($sql);
+		if ($result) {
+			while ($row = $this->db->fetch_object($result)) {
+				$values['invoice_status'][] = (string) ((int) $row->fk_statut);
+				$values['invoice_paid'][] = (string) ((int) $row->paye);
+			}
+			$this->db->free($result);
+		}
+
+		$sql = "SELECT e.fk_statut FROM ".MAIN_DB_PREFIX."expedition e";
+		$sql .= " INNER JOIN ".MAIN_DB_PREFIX."element_element ee";
+		$sql .= " ON ee.fk_target = e.rowid AND ee.targettype = 'shipping' AND ee.fk_source = ".((int) $orderId)." AND ee.sourcetype = 'commande'";
+		$sql .= " WHERE e.entity IN (0, ".$this->entity.")";
+		$result = $this->db->query($sql);
+		if ($result) {
+			while ($row = $this->db->fetch_object($result)) {
+				$values['shipment_status'][] = (string) ((int) $row->fk_statut);
+			}
+			$this->db->free($result);
+		}
+		return $values;
+	}
+
+	/**
+	 * Re-evaluate orders linked to a changed invoice or shipment.
+	 *
+	 * @param string $sourceType Linked object type.
+	 * @param int $sourceId Linked object id.
+	 * @return int 1 when any linked orders were processed, 0 when none, -1 on query failure.
+	 */
+	public function recheckLinkedOrders($sourceType, $sourceId)
+	{
+		if (!in_array($sourceType, array('facture', 'shipping'), true) || $sourceId <= 0) {
+			return -1;
+		}
+		if ($sourceType === 'facture') {
+			$sql = "SELECT DISTINCT c.rowid FROM ".MAIN_DB_PREFIX."commande c";
+			$sql .= " INNER JOIN ".MAIN_DB_PREFIX."element_element ee";
+			$sql .= " ON ((ee.fk_source = c.rowid AND ee.sourcetype = 'commande' AND ee.fk_target = ".((int) $sourceId)." AND ee.targettype = 'facture')";
+			$sql .= " OR (ee.fk_target = c.rowid AND ee.targettype = 'commande' AND ee.fk_source = ".((int) $sourceId)." AND ee.sourcetype = 'facture'))";
+			$sql .= " WHERE c.entity = ".$this->entity;
+		} else {
+			$sql = "SELECT DISTINCT c.rowid FROM ".MAIN_DB_PREFIX."commande c";
+			$sql .= " INNER JOIN ".MAIN_DB_PREFIX."element_element ee";
+			$sql .= " ON ((ee.fk_source = c.rowid AND ee.sourcetype = 'commande' AND ee.fk_target = ".((int) $sourceId)." AND ee.targettype = 'shipping')";
+			$sql .= " OR (ee.fk_target = c.rowid AND ee.targettype = 'commande' AND ee.fk_source = ".((int) $sourceId)." AND ee.sourcetype = 'shipping'))";
+			$sql .= " WHERE c.entity = ".$this->entity;
+		}
+		$result = $this->db->query($sql);
+		if (!$result) {
+			return -1;
+		}
+		$found = false;
+		while ($row = $this->db->fetch_object($result)) {
+			$found = true;
+			if ($this->recheckOrderStatus((int) $row->rowid) < 0) {
+				$this->db->free($result);
+				return -1;
+			}
+		}
+		$this->db->free($result);
+		return $found ? 1 : 0;
 	}
 
 	/**
@@ -351,11 +552,11 @@ class KanbanService
 		}
 		$assignment = $this->db->fetch_object($result);
 		$this->db->free($result);
-		if ($assignment && $assignment->source === 'manual') {
+		if ($assignment && $assignment->source === 'manual' && getDolGlobalInt('KANBAN_MANUAL_ASSIGNMENT_OVERRIDE', 1)) {
 			return 0;
 		}
 
-		$bucketId = $this->resolveStatusRule((int) $order->fk_statut, $this->fetchRules());
+		$bucketId = $this->resolveStatusRule((int) $order->fk_statut, $this->fetchRules(), $this->fetchLinkedConditionValues($orderId));
 		if ($bucketId > 0) {
 			if ($assignment) {
 				$sql = "UPDATE ".MAIN_DB_PREFIX."kanban_record_bucket";
@@ -451,10 +652,12 @@ class KanbanService
 			$this->db->rollback();
 			return -4;
 		}
-		$this->db->commit();
-
 		$sourceLabel = ($previous && !empty($previous->label) ? $previous->label : 'Unassigned');
-		$this->logMove($order, $userId, $sourceLabel, $target->label);
+		if ($this->logMove($order, $userId, $sourceLabel, $target->label) < 0) {
+			$this->db->rollback();
+			return -5;
+		}
+		$this->db->commit();
 		return array('from' => $sourceLabel, 'to' => $target->label);
 	}
 
@@ -486,7 +689,7 @@ class KanbanService
 	 * @param int $userId Current user id.
 	 * @param string $from Source bucket label.
 	 * @param string $to Destination bucket label.
-	 * @return void
+	 * @return int 1 on success, -1 if the required agenda event could not be created.
 	 */
 	private function logMove($order, $userId, $from, $to)
 	{
@@ -504,6 +707,8 @@ class KanbanService
 		$event->socid = (int) $order->fk_soc;
 		if ($event->create($user) < 0) {
 			dol_syslog(__METHOD__.' failed to log a Kanban move: '.$event->error, LOG_WARNING);
+			return -1;
 		}
+		return 1;
 	}
 }

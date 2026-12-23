@@ -6,11 +6,24 @@ KanbanModuleDisabled = Enable the Kanban module before opening its board.
 KanbanSetup = Kanban configuration
 KanbanSetupPage = Configure Sales Order buckets and status rules.
 KanbanOrdersOnly = This release provides a Kanban board for customer Sales Orders.
+KanbanSearchAll = Search all order references and customer names
+KanbanOrderId = Order ID
+KanbanValidatedInProgress = Validated or in progress
+KanbanValidatedInProgressShipped = Validated, in progress or shipped
+KanbanDragToReorder = Drag a bucket row to change its order
+KanbanRecheckJob = Re-evaluate Kanban assignments
+KanbanKeepManualAssignments = Keep manual bucket assignments when automatic rules are re-evaluated
 KanbanBuckets = Buckets
 KanbanRules = Automatic status rules
 KanbanWipLimit = WIP limit (0 = none)
 KanbanWipLimitWarning = WIP limit exceeded
 KanbanOrderStatus = Order status
+KanbanInvoiceStatus = Linked invoice status (0=draft, 1=validated, 2=paid, 3=abandoned)
+KanbanInvoicePaid = Linked invoice paid (0=no, 1=yes)
+KanbanShipmentStatus = Linked shipment status (0=draft, 1=validated, 2=closed)
+KanbanRuleSource = Condition
+KanbanOperator = Operator
+KanbanRuleValue = Match value
 KanbanPriority = Priority
 KanbanAddRule = Add status rule
 KanbanRuleSaved = Automatic rule saved

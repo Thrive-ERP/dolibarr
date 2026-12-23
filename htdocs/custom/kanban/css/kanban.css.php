@@ -45,6 +45,9 @@ header('Content-Type: text/css');
 .kanban-setup label { margin-right: 0.5rem; }
 .kanban-inline-form { display: inline-block; margin: 0.35rem 0.75rem 0.35rem 0; }
 .kanban-view-toggle { display: inline-flex; gap: 0.4rem; }
+.kanban-bucket-row { cursor: grab; }
+.kanban-bucket-row:active { cursor: grabbing; }
+.kanban-sort-handle { display: inline-block; cursor: grab; padding: 0 0.35rem; }
 @media (max-width: 600px) {
 	.kanban-columns { grid-template-columns: minmax(0, 1fr); }
 	.kanban-inline-form { display: block; }

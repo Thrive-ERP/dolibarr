@@ -34,7 +34,10 @@ class InterfaceKanban extends DolibarrTriggers
 			'ORDER_CLOSE',
 			'ORDER_REOPEN',
 		);
-		if (!in_array($action, $orderEvents, true) && $action !== 'ORDER_DELETE') {
+		$invoiceEvents = array('BILL_CREATE', 'BILL_MODIFY', 'BILL_VALIDATE', 'BILL_UNVALIDATE', 'BILL_CANCEL', 'BILL_PAYED', 'BILL_UNPAYED', 'BILL_DELETE');
+		$shipmentEvents = array('SHIPPING_CREATE', 'SHIPPING_MODIFY', 'SHIPPING_VALIDATE', 'SHIPPING_CANCEL', 'SHIPPING_CLOSED', 'SHIPPING_REOPEN', 'SHIPPING_BILLED', 'SHIPPING_DELETE');
+		if (!in_array($action, $orderEvents, true) && $action !== 'ORDER_DELETE'
+			&& !in_array($action, $invoiceEvents, true) && !in_array($action, $shipmentEvents, true)) {
 			return 0;
 		}
 		if (empty($object->id)) {
@@ -44,6 +47,12 @@ class InterfaceKanban extends DolibarrTriggers
 		$service = new KanbanService($this->db, $conf->entity);
 		if ($action === 'ORDER_DELETE') {
 			return $service->deleteOrderAssignment((int) $object->id);
+		}
+		if (in_array($action, $invoiceEvents, true)) {
+			return $service->recheckLinkedOrders('facture', (int) $object->id);
+		}
+		if (in_array($action, $shipmentEvents, true)) {
+			return $service->recheckLinkedOrders('shipping', (int) $object->id);
 		}
 		return $service->recheckOrderStatus((int) $object->id);
 	}

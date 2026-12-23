@@ -25,7 +25,18 @@ $action = GETPOST('action', 'aZ09');
 $bucketId = GETPOSTINT('bucket_id');
 
 /* Actions */
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'savebucket') {
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'saveorder') {
+	$result = $service->reorderBuckets(GETPOST('bucket_ids', 'array:int'));
+	top_httphead('application/json');
+	print json_encode(array('success' => $result > 0));
+	exit;
+} elseif ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'saveoverride') {
+	$override = GETPOSTINT('manual_override') ? '1' : '0';
+	$result = dolibarr_set_const($db, 'KANBAN_MANUAL_ASSIGNMENT_OVERRIDE', $override, 'chaine', 0, '', $conf->entity);
+	setEventMessages($result > 0 ? $langs->trans('KanbanSaved') : $langs->trans('KanbanSaveError'), null, $result > 0 ? 'mesgs' : 'errors');
+	header('Location: '.$_SERVER['PHP_SELF']);
+	exit;
+} elseif ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'savebucket') {
 	$label = GETPOST('label', 'alphanohtml');
 	$code = GETPOST('code', 'alphanohtml');
 	$color = GETPOST('color', 'alphanohtml');
@@ -37,7 +48,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'savebucket') {
 	header('Location: '.$_SERVER['PHP_SELF']);
 	exit;
 } elseif ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'saverule') {
-	$result = $service->saveStatusRule($bucketId, GETPOSTINT('status'), GETPOSTINT('priority'));
+	$result = $service->saveRule($bucketId, GETPOST('rule_field', 'aZ09'), GETPOST('rule_operator', 'alpha'), GETPOST('rule_value', 'int'), GETPOSTINT('priority'));
 	setEventMessages($result > 0 ? $langs->trans('KanbanRuleSaved') : $langs->trans('KanbanRuleError'), null, $result > 0 ? 'mesgs' : 'errors');
 	header('Location: '.$_SERVER['PHP_SELF']);
 	exit;
@@ -68,20 +79,26 @@ $title = $langs->trans('KanbanSetup');
 llxHeader('', $title);
 print load_fiche_titre($title, '', 'title_setup');
 print '<div class="info">'.$langs->trans('KanbanOrdersOnly').'</div>';
+print '<form method="post" action="'.dol_escape_htmltag($_SERVER['PHP_SELF']).'" class="kanban-inline-form">';
+print '<input type="hidden" name="token" value="'.newToken().'"><input type="hidden" name="action" value="saveoverride">';
+print '<label><input type="checkbox" name="manual_override" value="1"'.(getDolGlobalInt('KANBAN_MANUAL_ASSIGNMENT_OVERRIDE', 1) ? ' checked' : '').'> '.$langs->trans('KanbanKeepManualAssignments').'</label> ';
+print '<button class="butAction" type="submit">'.$langs->trans('Save').'</button></form>';
 
 print '<section class="kanban-setup">';
 print load_fiche_titre($langs->trans('KanbanBuckets'), '', '');
-print '<table class="noborder centpercent">';
+print '<table class="noborder centpercent" id="kanban-bucket-table">';
 print '<tr class="liste_titre"><td>'.$langs->trans('Label').'</td><td>'.$langs->trans('Code').'</td><td>'.$langs->trans('Position').'</td><td>'.$langs->trans('KanbanWipLimit').'</td><td>'.$langs->trans('Status').'</td><td>'.$langs->trans('KanbanRules').'</td><td></td></tr>';
 foreach ($buckets as $bucket) {
-	print '<tr class="oddeven"><td>'.dol_escape_htmltag($bucket->label).'</td>';
+	print '<tr class="oddeven kanban-bucket-row" draggable="true" data-bucket-id="'.((int) $bucket->rowid).'"><td><span class="kanban-sort-handle" aria-label="'.dol_escape_htmltag($langs->trans('KanbanDragToReorder')).'" title="'.dol_escape_htmltag($langs->trans('KanbanDragToReorder')).'">&#9776;</span> '.dol_escape_htmltag($bucket->label).'</td>';
 	print '<td>'.dol_escape_htmltag($bucket->code).'</td><td>'.((int) $bucket->position).'</td>';
 	print '<td>'.((int) $bucket->wip_limit).'</td><td>'.($bucket->active ? $langs->trans('Enabled') : $langs->trans('Disabled')).'</td><td>';
 	foreach ((isset($rulesByBucket[(int) $bucket->rowid]) ? $rulesByBucket[(int) $bucket->rowid] : array()) as $rule) {
 		print '<form method="post" class="inline-block" action="'.dol_escape_htmltag($_SERVER['PHP_SELF']).'">';
 		print '<input type="hidden" name="token" value="'.newToken().'"><input type="hidden" name="action" value="deleterule">';
 		print '<input type="hidden" name="rule_id" value="'.((int) $rule->rowid).'">';
-		print dol_escape_htmltag($langs->trans('KanbanOrderStatus')).' '.((int) $rule->rule_value).' ';
+		$ruleLabels = array('fk_statut' => 'KanbanOrderStatus', 'invoice_status' => 'KanbanInvoiceStatus', 'invoice_paid' => 'KanbanInvoicePaid', 'shipment_status' => 'KanbanShipmentStatus');
+		$ruleLabel = isset($ruleLabels[$rule->field_name]) ? $langs->trans($ruleLabels[$rule->field_name]) : $langs->trans('KanbanOrderStatus');
+		print dol_escape_htmltag($ruleLabel.' '.($rule->rule_operator === '!=' ? '!=' : '=').' '.$rule->rule_value).' ';
 		print '<button class="butActionDelete" type="submit">'.$langs->trans('Delete').'</button></form> ';
 	}
 	print '</td><td>';
@@ -96,7 +113,7 @@ foreach ($buckets as $bucket) {
 	}
 	print '</select></label> <button class="butActionDelete" type="submit">'.$langs->trans('Delete').'</button></form>';
 	print '</td></tr>';
-	print '<tr class="oddeven"><td colspan="7">';
+	print '<tr class="oddeven kanban-bucket-edit-row" data-bucket-edit-id="'.((int) $bucket->rowid).'"><td colspan="7">';
 	print '<form method="post" action="'.dol_escape_htmltag($_SERVER['PHP_SELF']).'" class="kanban-inline-form">';
 	print '<input type="hidden" name="token" value="'.newToken().'"><input type="hidden" name="action" value="savebucket">';
 	print '<input type="hidden" name="bucket_id" value="'.((int) $bucket->rowid).'">';
@@ -113,15 +130,18 @@ foreach ($buckets as $bucket) {
 	print '<form method="post" action="'.dol_escape_htmltag($_SERVER['PHP_SELF']).'" class="kanban-inline-form">';
 	print '<input type="hidden" name="token" value="'.newToken().'"><input type="hidden" name="action" value="saverule">';
 	print '<input type="hidden" name="bucket_id" value="'.((int) $bucket->rowid).'">';
-	print '<label>'.$langs->trans('KanbanOrderStatus').'<select name="status">';
-	foreach (array(0 => 'KanbanStatus0', 1 => 'KanbanStatus1', 2 => 'KanbanStatus2', 3 => 'KanbanStatus3', 4 => 'KanbanStatus4', 5 => 'KanbanStatus5', 6 => 'KanbanStatus6') as $status => $labelKey) {
-		print '<option value="'.$status.'">'.$langs->trans($labelKey).'</option>';
+	print '<label>'.$langs->trans('KanbanRuleSource').'<select name="rule_field">';
+	foreach (array('fk_statut' => 'KanbanOrderStatus', 'invoice_status' => 'KanbanInvoiceStatus', 'invoice_paid' => 'KanbanInvoicePaid', 'shipment_status' => 'KanbanShipmentStatus') as $fieldName => $labelKey) {
+		print '<option value="'.dol_escape_htmltag($fieldName).'">'.$langs->trans($labelKey).'</option>';
 	}
-	print '</select></label> <label>'.$langs->trans('KanbanPriority').'<input class="minwidth50" type="number" name="priority" value="10"></label>';
+	print '</select></label> <label>'.$langs->trans('KanbanOperator').'<select name="rule_operator"><option value="=">=</option><option value="!=">!=</option></select></label>';
+	print ' <label>'.$langs->trans('KanbanRuleValue').'<input class="minwidth50" type="number" min="0" name="rule_value" value="0" required></label>';
+	print ' <label>'.$langs->trans('KanbanPriority').'<input class="minwidth50" type="number" min="0" name="priority" value="10"></label>';
 	print ' <button class="butAction" type="submit">'.$langs->trans('KanbanAddRule').'</button></form>';
 	print '</td></tr>';
 }
 print '</table>';
+print '<p class="opacitymedium">'.$langs->trans('KanbanDragToReorder').'</p>';
 
 print load_fiche_titre($langs->trans('KanbanAddBucket'), '', '');
 print '<form method="post" action="'.dol_escape_htmltag($_SERVER['PHP_SELF']).'">';
@@ -137,6 +157,7 @@ print '</select></label> <label>'.$langs->trans('Position').'<input class="minwi
 print ' <label>'.$langs->trans('KanbanWipLimit').'<input class="minwidth50" type="number" min="0" name="wip_limit" value="0"></label>';
 print ' <button class="butAction" type="submit">'.$langs->trans('KanbanAddBucket').'</button></form>';
 print '</section>';
+print '<script src="'.dol_escape_htmltag(dol_buildpath('/kanban/js/kanban-setup.js', 1)).'" data-token="'.dol_escape_htmltag(newToken()).'" data-url="'.dol_escape_htmltag($_SERVER['PHP_SELF']).'"></script>';
 
 llxFooter();
 $db->close();

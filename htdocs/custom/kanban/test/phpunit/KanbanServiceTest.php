@@ -1,6 +1,7 @@
 <?php
 
 require_once __DIR__.'/../../class/kanbanservice.class.php';
+require_once __DIR__.'/../../class/kanbancron.class.php';
 require_once DOL_DOCUMENT_ROOT.'/commande/class/commande.class.php';
 require_once DOL_DOCUMENT_ROOT.'/societe/class/societe.class.php';
 require_once __DIR__.'/../../class/actions_kanban.class.php';
@@ -29,6 +30,122 @@ class KanbanServiceTest extends ThriveTestCase
 	}
 
 	/**
+	 * Linked invoice payment/status and shipment conditions participate in rule resolution.
+	 *
+	 * @return void
+	 */
+	public function testTcKanban004LinkedInvoiceAndShipmentConditionsMatch(): void
+	{
+		$service = new KanbanService(null, 1);
+		$rules = array(
+			(object) array('field_name' => 'invoice_paid', 'rule_operator' => '=', 'rule_value' => '1', 'priority' => 1, 'rowid' => 1, 'fk_bucket' => 20),
+			(object) array('field_name' => 'shipment_status', 'rule_operator' => '=', 'rule_value' => '2', 'priority' => 2, 'rowid' => 2, 'fk_bucket' => 30),
+			(object) array('field_name' => 'invoice_status', 'rule_operator' => '=', 'rule_value' => '3', 'priority' => 3, 'rowid' => 3, 'fk_bucket' => 40),
+		);
+		$linkedValues = array(
+			'invoice_status' => array('2', '3'),
+			'invoice_paid' => array('0', '1'),
+			'shipment_status' => array('2'),
+		);
+
+		$this->assertSame(20, $service->resolveStatusRule(1, $rules, $linkedValues));
+		$this->assertSame(30, $service->resolveStatusRule(1, array($rules[1]), $linkedValues));
+		$this->assertSame(40, $service->resolveStatusRule(1, array($rules[2]), $linkedValues));
+		$this->assertSame(0, $service->resolveStatusRule(1, $rules, array()));
+	}
+
+	/**
+	 * The Kanban board query applies the same status, record, and date filters as the order list.
+	 *
+	 * @return void
+	 */
+	public function testTcKanban005OrderListFiltersApplyToBoardQuery(): void
+	{
+		global $db, $user, $conf;
+		$this->requireModule('kanban');
+		$order = $this->createTestOrder($db, $user);
+		$service = new KanbanService($db, $conf->entity);
+		$orders = $service->fetchOrders(20, 0, '', 0, array(
+			'search_id' => $order->id,
+			'search_status' => '0',
+			'date_start' => $order->date_commande - 60,
+			'date_end' => $order->date_commande + 60,
+		));
+
+		$this->assertCount(1, $orders);
+		$this->assertSame((int) $order->id, (int) $orders[0]->rowid);
+	}
+
+	/**
+	 * Search-all on the board searches both the native order reference and linked customer name.
+	 *
+	 * @return void
+	 */
+	public function testTcKanban006SearchAllFilterAppliesToBoardQuery(): void
+	{
+		global $db, $user, $conf;
+		$this->requireModule('kanban');
+		$order = $this->createTestOrder($db, $user);
+		$service = new KanbanService($db, $conf->entity);
+		$orders = $service->fetchOrders(20, 0, '', 0, array('search_all' => $order->ref));
+
+		$this->assertNotEmpty($orders);
+		$this->assertSame((int) $order->id, (int) $orders[0]->rowid);
+	}
+
+	/**
+	 * Bucket drag order is persisted and reflected by the setup query.
+	 *
+	 * @return void
+	 */
+	public function testTcKanban007BucketOrderCanBeRearranged(): void
+	{
+		global $db, $conf;
+		$this->requireModule('kanban');
+		$service = new KanbanService($db, $conf->entity);
+		$codeA = 'sorta_'.bin2hex(random_bytes(4));
+		$codeB = 'sortb_'.bin2hex(random_bytes(4));
+		$this->assertGreaterThan(0, $service->saveBucket(0, $codeA, 'Sort A', '#3478c8', 10, 0, 1));
+		$this->assertGreaterThan(0, $service->saveBucket(0, $codeB, 'Sort B', '#32936f', 20, 0, 1));
+		$buckets = $service->fetchAllBuckets();
+		$originalOrder = array_map(function ($bucket) {
+			return (int) $bucket->rowid;
+		}, $buckets);
+		$idA = $this->findBucketId($buckets, $codeA);
+		$idB = $this->findBucketId($buckets, $codeB);
+		$newOrder = array_values(array_filter($originalOrder, function ($id) use ($idA, $idB) {
+			return $id !== $idA && $id !== $idB;
+		}));
+		$newOrder[] = $idB;
+		$newOrder[] = $idA;
+
+		$this->assertSame(1, $service->reorderBuckets($newOrder));
+		$reordered = $service->fetchAllBuckets();
+		$positionByCode = array();
+		foreach ($reordered as $position => $bucket) {
+			$positionByCode[$bucket->code] = $position;
+		}
+		$this->assertLessThan($positionByCode[$codeA], $positionByCode[$codeB]);
+		$this->assertSame(1, $service->reorderBuckets($originalOrder));
+		$this->assertGreaterThan(0, $service->deleteBucket($idA, 0));
+		$this->assertGreaterThan(0, $service->deleteBucket($idB, 0));
+	}
+
+	/**
+	 * The scheduled reevaluation method follows Dolibarr's zero-on-success cron convention.
+	 *
+	 * @return void
+	 */
+	public function testTcKanban008ScheduledReevaluationReturnsSuccess(): void
+	{
+		global $db;
+		$this->requireModule('kanban');
+		$cron = new KanbanCron($db);
+
+		$this->assertSame(0, $cron->recheckAssignments());
+	}
+
+	/**
 	 * Moving an order stores a manual assignment without changing its Dolibarr status.
 	 *
 	 * @return void
@@ -50,6 +167,12 @@ class KanbanServiceTest extends ThriveTestCase
 		$this->assertSame('manual', $assignment->source);
 		$this->assertGreaterThan(0, $order->fetch($order->id));
 		$this->assertSame(0, (int) $order->statut);
+		$sql = "SELECT rowid FROM ".MAIN_DB_PREFIX."actioncomm WHERE fk_element = ".((int) $order->id);
+		$sql .= " AND elementtype = 'order' AND label LIKE 'Kanban moved from%' AND entity = ".((int) $conf->entity);
+		$result = $db->query($sql);
+		$this->assertNotFalse($result);
+		$this->assertGreaterThan(0, $db->num_rows($result), 'A successful move must persist its required agenda event');
+		$db->free($result);
 	}
 
 	/**

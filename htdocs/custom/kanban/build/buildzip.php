@@ -19,6 +19,9 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+require_once __DIR__.'/../../main.inc.php';
+require_once DOL_DOCUMENT_ROOT.'/core/lib/files.lib.php';
+
 /*
    The goal of that php CLI script is to make zip package of your module
    as an alternative to web "build zip" or "perl script makepack"
@@ -125,7 +128,7 @@ function delTree($dir)
 	foreach ($files as $file) {
 		(is_dir("$dir/$file")) ? delTree("$dir/$file") : secureUnlink("$dir/$file");
 	}
-	return rmdir($dir);
+	return dol_delete_dir($dir);
 }
 
 
@@ -140,7 +143,7 @@ function delTree($dir)
 function secureUnlink($path)
 {
 	if (file_exists($path)) {
-		if (unlink($path)) {
+		if (dol_delete_file($path, 1, 0, 1, null, false, 0, 1)) {
 			//then check if really deleted
 			clearstatcache();
 			if (file_exists($path)) {	// @phpstan-ignore-line
@@ -164,11 +167,10 @@ function secureUnlink($path)
  */
 function mkdirAndCheck($path)
 {
-	if (mkdir($path)) {
-		clearstatcache();
-		if (is_dir($path)) {
-			return true;
-		}
+	dol_mkdir($path);
+	clearstatcache();
+	if (is_dir($path)) {
+		return true;
 	}
 	echo "[fail] Error on $path (mkdir)\n";
 	exit(7);

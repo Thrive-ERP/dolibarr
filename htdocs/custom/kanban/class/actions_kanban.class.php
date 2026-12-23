@@ -37,9 +37,36 @@ class ActionsKanban
 			return 0;
 		}
 
+		$filters = array(
+			'search_ref' => GETPOST('search_ref', 'alpha'),
+			'search_ref_customer' => GETPOST('search_ref_customer', 'alpha'),
+			'search_all' => GETPOST('search_all', 'alphanohtml'),
+			'search_id' => GETPOSTINT('search_id'),
+			'search_company' => GETPOST('search_company', 'alpha'),
+			'search_project_ref' => GETPOST('search_project_ref', 'alpha'),
+			'search_status' => GETPOST('search_status', 'intcomma'),
+			'search_sale' => GETPOST('search_sale', 'intcomma'),
+			'search_billed' => GETPOST('search_billed', 'intcomma'),
+			'search_dateorder_start' => GETPOST('search_dateorder_start', 'alphanohtml'),
+			'search_dateorder_end' => GETPOST('search_dateorder_end', 'alphanohtml'),
+			'search_dateorder_start_day' => GETPOSTINT('search_dateorder_start_day'),
+			'search_dateorder_start_month' => GETPOSTINT('search_dateorder_start_month'),
+			'search_dateorder_start_year' => GETPOSTINT('search_dateorder_start_year'),
+			'search_dateorder_end_day' => GETPOSTINT('search_dateorder_end_day'),
+			'search_dateorder_end_month' => GETPOSTINT('search_dateorder_end_month'),
+			'search_dateorder_end_year' => GETPOSTINT('search_dateorder_end_year'),
+			'socid' => GETPOSTINT('socid'),
+		);
+		$filters = array_filter($filters, function ($value) {
+			return $value !== '' && $value !== 0;
+		});
+		$filterQuery = http_build_query($filters);
+		$listUrl = dol_buildpath('/commande/list.php', 1).($filterQuery ? '?'.$filterQuery : '');
+		$boardUrl = dol_buildpath('/kanban/kanbanindex.php', 1).($filterQuery ? '?'.$filterQuery : '');
+
 		$this->resprints = '<div class="kanban-view-toggle">';
-		$this->resprints .= '<a class="butAction" href="'.dol_escape_htmltag(dol_buildpath('/commande/list.php', 1)).'">'.$langs->trans('KanbanListView').'</a> ';
-		$this->resprints .= '<a class="butAction" href="'.dol_escape_htmltag(dol_buildpath('/kanban/kanbanindex.php', 1)).'">'.$langs->trans('KanbanBoardView').'</a>';
+		$this->resprints .= '<a class="butAction" href="'.dol_escape_htmltag($listUrl).'">'.$langs->trans('KanbanListView').'</a> ';
+		$this->resprints .= '<a class="butAction" href="'.dol_escape_htmltag($boardUrl).'">'.$langs->trans('KanbanBoardView').'</a>';
 		$this->resprints .= '</div>';
 		return 0;
 	}
