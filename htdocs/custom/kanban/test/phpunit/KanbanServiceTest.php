@@ -7,6 +7,70 @@ require_once DOL_DOCUMENT_ROOT.'/societe/class/societe.class.php';
 require_once __DIR__.'/../../class/actions_kanban.class.php';
 
 /**
+ * Minimal query result stub for linked-condition batch tests.
+ */
+class KanbanLinkedValuesDbStub
+{
+	/** @var array<int,string> */
+	public $queries = array();
+
+	/**
+	 * @param string $sql Query text.
+	 * @return object
+	 */
+	public function query($sql)
+	{
+		$this->queries[] = $sql;
+		if (strpos($sql, 'facture') !== false) {
+			$rows = array(
+				(object) array('fk_order' => 101, 'fk_statut' => 2, 'paye' => 0),
+				(object) array('fk_order' => 101, 'fk_statut' => 3, 'paye' => 1),
+				(object) array('fk_order' => 202, 'fk_statut' => 2, 'paye' => 0),
+			);
+		} else {
+			$rows = array(
+				(object) array('fk_order' => 101, 'fk_statut' => 2),
+				(object) array('fk_order' => 202, 'fk_statut' => 1),
+			);
+		}
+		return (object) array('rows' => $rows);
+	}
+
+	/**
+	 * @param object $result Query result.
+	 * @return object|false
+	 */
+	public function fetch_object($result)
+	{
+		return array_shift($result->rows);
+	}
+
+	/**
+	 * @param object $result Query result.
+	 * @return void
+	 */
+	public function free($result)
+	{
+	}
+}
+
+/**
+ * Minimal database stub for cron keyset query construction.
+ */
+class KanbanCronQueryDbStub
+{
+	/**
+	 * @param int $limit Maximum rows.
+	 * @param int $offset Offset.
+	 * @return string
+	 */
+	public function plimit($limit, $offset = 0)
+	{
+		return ' LIMIT '.((int) $limit).' OFFSET '.((int) $offset);
+	}
+}
+
+/**
  * Tests for Kanban bucket resolution.
  */
 class KanbanServiceTest extends ThriveTestCase
@@ -52,6 +116,66 @@ class KanbanServiceTest extends ThriveTestCase
 		$this->assertSame(30, $service->resolveStatusRule(1, array($rules[1]), $linkedValues));
 		$this->assertSame(40, $service->resolveStatusRule(1, array($rules[2]), $linkedValues));
 		$this->assertSame(0, $service->resolveStatusRule(1, $rules, array()));
+	}
+
+	/**
+	 * Linked condition values for all visible orders are loaded in a fixed number of queries.
+	 *
+	 * @return void
+	 */
+	public function testTcKanban010LinkedConditionsAreBatchLoadedForBoardOrders(): void
+	{
+		$db = new KanbanLinkedValuesDbStub();
+		$service = new KanbanService($db, 7);
+		$valuesByOrder = $service->fetchLinkedConditionValuesForOrders(array(
+			(object) array('rowid' => 101),
+			(object) array('rowid' => 202),
+		));
+
+		$this->assertCount(2, $db->queries);
+		$this->assertStringContainsString('IN (101,202)', $db->queries[0]);
+		$this->assertStringContainsString('IN (101,202)', $db->queries[1]);
+		$this->assertSame(array('2', '3'), $valuesByOrder[101]['invoice_status']);
+		$this->assertSame(array('0', '1'), $valuesByOrder[101]['invoice_paid']);
+		$this->assertSame(array('2'), $valuesByOrder[101]['shipment_status']);
+		$this->assertSame(array('2'), $valuesByOrder[202]['invoice_status']);
+		$this->assertSame(array('1'), $valuesByOrder[202]['shipment_status']);
+		$rules = array((object) array(
+			'field_name' => 'invoice_paid',
+			'rule_operator' => '=',
+			'rule_value' => '1',
+			'priority' => 1,
+			'rowid' => 1,
+			'fk_bucket' => 20,
+		));
+		$this->assertSame(20, $service->resolveStatusRule(1, $rules, $valuesByOrder[101]));
+	}
+
+	/**
+	 * Only supported comparison operators pass the rule operator allowlist.
+	 *
+	 * @return void
+	 */
+	public function testTcKanban011RuleOperatorFilterPreservesSupportedOperators(): void
+	{
+		$this->assertSame('!=', KanbanService::filterRuleOperator('!='));
+		$this->assertSame('=', KanbanService::filterRuleOperator('='));
+		$this->assertSame('', KanbanService::filterRuleOperator('<>'));
+	}
+
+	/**
+	 * Cron keyset queries are entity-scoped and capped to one fixed-size batch.
+	 *
+	 * @return void
+	 */
+	public function testTcKanban012ScheduledReevaluationQueryIsBounded(): void
+	{
+		$cron = new KanbanCron(new KanbanCronQueryDbStub());
+		$sql = $cron->buildOrderBatchQuery(7, 123);
+
+		$this->assertStringContainsString('entity = 7', $sql);
+		$this->assertStringContainsString('rowid > 123', $sql);
+		$this->assertStringContainsString('LIMIT 200', $sql);
 	}
 
 	/**

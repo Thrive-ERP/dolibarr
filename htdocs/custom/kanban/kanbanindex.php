@@ -15,6 +15,8 @@ require_once __DIR__.'/class/kanbanservice.class.php';
  * @var Conf $conf
  */
 $langs->loadLangs(array('orders', 'companies', 'commercial', 'bills', 'projects', 'kanban@kanban'));
+require_once DOL_DOCUMENT_ROOT.'/core/class/html.form.class.php';
+$form = new Form($db);
 if (!$user->hasRight('commande', 'lire')) {
 	accessforbidden();
 }
@@ -51,8 +53,6 @@ if (!$dateStart) {
 		$dateStart = dol_mktime(0, 0, 0, $month, $day, $year);
 	}
 }
-$dateStartValue = ($dateStart ? dol_print_date($dateStart, '%Y-%m-%d') : GETPOST('search_dateorder_start', 'alphanohtml'));
-$dateEndValue = ($dateEnd ? dol_print_date($dateEnd, '%Y-%m-%d') : GETPOST('search_dateorder_end', 'alphanohtml'));
 if (!$dateEnd) {
 	$day = GETPOSTINT('search_dateorder_end_day');
 	$month = GETPOSTINT('search_dateorder_end_month');
@@ -77,6 +77,7 @@ $page = max(0, GETPOSTINT('page'));
 $limit = 200;
 $socid = (int) $user->socid;
 $orders = $service->fetchOrders($limit, $page * $limit, $searchRef, $socid, $filters);
+$linkedValuesByOrder = $service->fetchLinkedConditionValuesForOrders($orders);
 $canMove = $user->hasRight('kanban', 'board', 'write') && $user->hasRight('commande', 'creer');
 
 $bucketColumns = array();
@@ -98,7 +99,8 @@ foreach ($orders as $order) {
 	if ($order->bucket_source === 'manual' && getDolGlobalInt('KANBAN_MANUAL_ASSIGNMENT_OVERRIDE', 1) && isset($bucketColumns[(int) $order->manual_bucket_id])) {
 		$bucketId = (int) $order->manual_bucket_id;
 	} else {
-		$bucketId = $service->resolveStatusRule((int) $order->fk_statut, $rules);
+		$linkedValues = isset($linkedValuesByOrder[(int) $order->rowid]) ? $linkedValuesByOrder[(int) $order->rowid] : array();
+		$bucketId = $service->resolveStatusRule((int) $order->fk_statut, $rules, $linkedValues);
 		if (!isset($bucketColumns[$bucketId])) {
 			$bucketId = 0;
 		}
@@ -138,8 +140,8 @@ if ($user->admin) {
 	print '</select></label>';
 	print ' <label>'.$langs->trans('SalesRepresentative').'<input class="minwidth75" type="number" name="search_sale" value="'.dol_escape_htmltag((string) $filters['search_sale']).'" placeholder="-2"></label>';
 	print ' <label>'.$langs->trans('Billed').'<select name="search_billed"><option value="">-</option><option value="0"'.($filters['search_billed'] === '0' ? ' selected' : '').'>'.$langs->trans('No').'</option><option value="1"'.($filters['search_billed'] === '1' ? ' selected' : '').'>'.$langs->trans('Yes').'</option></select></label>';
-	print ' <label>'.$langs->trans('OrderDateShort').' '.$langs->trans('From').' <input type="date" name="search_dateorder_start" value="'.dol_escape_htmltag($dateStartValue).'"></label>';
-	print ' <label>'.$langs->trans('To').' <input type="date" name="search_dateorder_end" value="'.dol_escape_htmltag($dateEndValue).'"></label>';
+	print ' <label>'.$langs->trans('OrderDateShort').' '.$langs->trans('From').' '.$form->selectDate($dateStart ? $dateStart : -1, 'search_dateorder_start_', 0, 0, 1, '', 1, 0, 0, '', '', '', '', 1).'</label>';
+	print ' <label>'.$langs->trans('To').' '.$form->selectDate($dateEnd ? $dateEnd : -1, 'search_dateorder_end_', 0, 0, 1, '', 1, 0, 0, '', '', '', '', 1).'</label>';
 	print '<button class="butAction" type="submit">'.$langs->trans('Search').'</button></form>';
 	print '<div class="kanban-columns">';
 	foreach ($bucketColumns as $columnId => $column) {

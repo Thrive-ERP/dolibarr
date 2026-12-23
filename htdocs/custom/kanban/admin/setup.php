@@ -48,7 +48,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'saveorder') {
 	header('Location: '.$_SERVER['PHP_SELF']);
 	exit;
 } elseif ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'saverule') {
-	$result = $service->saveRule($bucketId, GETPOST('rule_field', 'aZ09'), GETPOST('rule_operator', 'alpha'), GETPOST('rule_value', 'int'), GETPOSTINT('priority'));
+	$ruleOperator = KanbanService::filterRuleOperator(GETPOST('rule_operator', 'nohtml'));
+	$result = $service->saveRule($bucketId, GETPOST('rule_field', 'aZ09'), $ruleOperator, GETPOST('rule_value', 'int'), GETPOSTINT('priority'));
 	setEventMessages($result > 0 ? $langs->trans('KanbanRuleSaved') : $langs->trans('KanbanRuleError'), null, $result > 0 ? 'mesgs' : 'errors');
 	header('Location: '.$_SERVER['PHP_SELF']);
 	exit;

@@ -165,6 +165,17 @@ class KanbanService
 	}
 
 	/**
+	 * Keep only comparison operators supported by Kanban rules.
+	 *
+	 * @param string $operator Submitted operator.
+	 * @return string
+	 */
+	public static function filterRuleOperator($operator)
+	{
+		return in_array($operator, array('=', '!='), true) ? $operator : '';
+	}
+
+	/**
 	 * Store one allowlisted automatic rule for a Sales Order.
 	 *
 	 * @param int $bucketId Bucket id.
@@ -446,40 +457,83 @@ class KanbanService
 	}
 
 	/**
-	 * Read allowlisted invoice and shipment conditions linked to an order.
+	 * Read linked invoice and shipment conditions for a set of orders in two queries.
+	 *
+	 * @param array<int,object> $orders Sales Orders with rowid properties.
+	 * @return array<int,array<string,array<int,string>>>
+	 */
+	public function fetchLinkedConditionValuesForOrders($orders)
+	{
+		$valuesByOrder = array();
+		$orderIds = array();
+		foreach ($orders as $order) {
+			$orderId = isset($order->rowid) ? (int) $order->rowid : 0;
+			if ($orderId > 0) {
+				$orderIds[$orderId] = $orderId;
+				$valuesByOrder[$orderId] = array(
+					'invoice_status' => array(),
+					'invoice_paid' => array(),
+					'shipment_status' => array(),
+				);
+			}
+		}
+		if (!$orderIds) {
+			return $valuesByOrder;
+		}
+		$orderIdList = implode(',', $orderIds);
+
+		$sql = "SELECT CASE WHEN ee.sourcetype = 'commande' THEN ee.fk_source ELSE ee.fk_target END AS fk_order, f.fk_statut, f.paye";
+		$sql .= " FROM ".MAIN_DB_PREFIX."element_element ee";
+		$sql .= " INNER JOIN ".MAIN_DB_PREFIX."facture f";
+		$sql .= " ON f.rowid = CASE WHEN ee.sourcetype = 'commande' THEN ee.fk_target ELSE ee.fk_source END";
+		$sql .= " INNER JOIN ".MAIN_DB_PREFIX."commande c";
+		$sql .= " ON c.rowid = CASE WHEN ee.sourcetype = 'commande' THEN ee.fk_source ELSE ee.fk_target END";
+		$sql .= " WHERE ((ee.fk_source IN (".$orderIdList.") AND ee.sourcetype = 'commande' AND ee.targettype = 'facture')";
+		$sql .= " OR (ee.fk_target IN (".$orderIdList.") AND ee.targettype = 'commande' AND ee.sourcetype = 'facture'))";
+		$sql .= " AND c.entity = ".$this->entity." AND f.entity IN (0, ".$this->entity.")";
+		$result = $this->db->query($sql);
+		if ($result) {
+			while ($row = $this->db->fetch_object($result)) {
+				$orderId = (int) $row->fk_order;
+				if (isset($valuesByOrder[$orderId])) {
+					$valuesByOrder[$orderId]['invoice_status'][] = (string) ((int) $row->fk_statut);
+					$valuesByOrder[$orderId]['invoice_paid'][] = (string) ((int) $row->paye);
+				}
+			}
+			$this->db->free($result);
+		}
+
+		$sql = "SELECT ee.fk_source AS fk_order, e.fk_statut FROM ".MAIN_DB_PREFIX."element_element ee";
+		$sql .= " INNER JOIN ".MAIN_DB_PREFIX."expedition e ON e.rowid = ee.fk_target";
+		$sql .= " WHERE ee.fk_source IN (".$orderIdList.") AND ee.targettype = 'shipping' AND ee.sourcetype = 'commande'";
+		$sql .= " AND e.entity IN (0, ".$this->entity.")";
+		$result = $this->db->query($sql);
+		if ($result) {
+			while ($row = $this->db->fetch_object($result)) {
+				$orderId = (int) $row->fk_order;
+				if (isset($valuesByOrder[$orderId])) {
+					$valuesByOrder[$orderId]['shipment_status'][] = (string) ((int) $row->fk_statut);
+				}
+			}
+			$this->db->free($result);
+		}
+		return $valuesByOrder;
+	}
+
+	/**
+	 * Read linked condition values for one order.
 	 *
 	 * @param int $orderId Sales Order id.
 	 * @return array<string,array<int,string>>
 	 */
 	private function fetchLinkedConditionValues($orderId)
 	{
-		$values = array('invoice_status' => array(), 'invoice_paid' => array(), 'shipment_status' => array());
-		$sql = "SELECT f.fk_statut, f.paye FROM ".MAIN_DB_PREFIX."facture f";
-		$sql .= " INNER JOIN ".MAIN_DB_PREFIX."element_element ee";
-		$sql .= " ON ((ee.fk_source = ".((int) $orderId)." AND ee.sourcetype = 'commande' AND ee.fk_target = f.rowid AND ee.targettype = 'facture')";
-		$sql .= " OR (ee.fk_target = ".((int) $orderId)." AND ee.targettype = 'commande' AND ee.fk_source = f.rowid AND ee.sourcetype = 'facture'))";
-		$sql .= " WHERE f.entity IN (0, ".$this->entity.")";
-		$result = $this->db->query($sql);
-		if ($result) {
-			while ($row = $this->db->fetch_object($result)) {
-				$values['invoice_status'][] = (string) ((int) $row->fk_statut);
-				$values['invoice_paid'][] = (string) ((int) $row->paye);
-			}
-			$this->db->free($result);
-		}
-
-		$sql = "SELECT e.fk_statut FROM ".MAIN_DB_PREFIX."expedition e";
-		$sql .= " INNER JOIN ".MAIN_DB_PREFIX."element_element ee";
-		$sql .= " ON ee.fk_target = e.rowid AND ee.targettype = 'shipping' AND ee.fk_source = ".((int) $orderId)." AND ee.sourcetype = 'commande'";
-		$sql .= " WHERE e.entity IN (0, ".$this->entity.")";
-		$result = $this->db->query($sql);
-		if ($result) {
-			while ($row = $this->db->fetch_object($result)) {
-				$values['shipment_status'][] = (string) ((int) $row->fk_statut);
-			}
-			$this->db->free($result);
-		}
-		return $values;
+		$valuesByOrder = $this->fetchLinkedConditionValuesForOrders(array((object) array('rowid' => (int) $orderId)));
+		return isset($valuesByOrder[(int) $orderId]) ? $valuesByOrder[(int) $orderId] : array(
+			'invoice_status' => array(),
+			'invoice_paid' => array(),
+			'shipment_status' => array(),
+		);
 	}
 
 	/**
