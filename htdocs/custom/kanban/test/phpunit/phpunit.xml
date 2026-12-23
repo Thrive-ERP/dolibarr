@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Shared Thrive bootstrap; do not customize this file. -->
+<phpunit bootstrap="../../../../../../_ai-development/scripts/phpunit/bootstrap.php"
+         colors="true"
+         failOnRisky="true">
+  <testsuites>
+    <testsuite name="module">
+      <directory suffix="Test.php">.</directory>
+    </testsuite>
+  </testsuites>
+</phpunit>
